@@ -27,6 +27,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Validate prototype JavaScript
+        run: node --check ./prototype/v4/app.js
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
