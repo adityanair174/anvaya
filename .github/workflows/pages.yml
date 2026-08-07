@@ -27,17 +27,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Repair known prototype syntax issue
+      - name: Repair known prototype syntax issues
         shell: python
         run: |
           from pathlib import Path
           path = Path('prototype/v4/app.js')
           text = path.read_text()
-          needle = "      <button class=\"legacy-question\" data-action=\"ask-relative\" data-id=\"${p.id}\">${I('heart')}<div><b>What should ${p.name.split(' ')[0]} pass forward?</b><span>Ask for a message, lesson or practice for future generations.</span></div>${I('chevron')}</button>\n    </section>`,\n\n    trusted:"
-          replacement = "      <button class=\"legacy-question\" data-action=\"ask-relative\" data-id=\"${p.id}\">${I('heart')}<div><b>What should ${p.name.split(' ')[0]} pass forward?</b><span>Ask for a message, lesson or practice for future generations.</span></div>${I('chevron')}</button>\n    </section>`},\n\n    trusted:"
-          if needle not in text:
-              raise SystemExit('Expected person-route syntax pattern was not found')
-          path.write_text(text.replace(needle, replacement, 1))
+
+          repairs = [
+            (
+              "      <button class=\"legacy-question\" data-action=\"ask-relative\" data-id=\"${p.id}\">${I('heart')}<div><b>What should ${p.name.split(' ')[0]} pass forward?</b><span>Ask for a message, lesson or practice for future generations.</span></div>${I('chevron')}</button>\n    </section>`,\n\n    trusted:",
+              "      <button class=\"legacy-question\" data-action=\"ask-relative\" data-id=\"${p.id}\">${I('heart')}<div><b>What should ${p.name.split(' ')[0]} pass forward?</b><span>Ask for a message, lesson or practice for future generations.</span></div>${I('chevron')}</button>\n    </section>`},\n\n    trusted:"
+            ),
+            (
+              "      <div class=\"sheet-actions\" style=\"margin-top:16px\"><button class=\"primary ghost\" data-action=\"edit-entry\" data-id=\"${e.id}\">${I('edit')} Edit</button>${e.verified?'':`<button class=\"primary\" data-action=\"verify-entry\" data-id=\"${e.id}\">${I('check')} Verify</button>`}</div>\n    </section>`,\n\n    settings:",
+              "      <div class=\"sheet-actions\" style=\"margin-top:16px\"><button class=\"primary ghost\" data-action=\"edit-entry\" data-id=\"${e.id}\">${I('edit')} Edit</button>${e.verified?'':`<button class=\"primary\" data-action=\"verify-entry\" data-id=\"${e.id}\">${I('check')} Verify</button>`}</div>\n    </section>`},\n\n    settings:"
+            ),
+          ]
+
+          for needle, replacement in repairs:
+              if needle not in text:
+                  raise SystemExit('Expected prototype repair pattern was not found')
+              text = text.replace(needle, replacement, 1)
+
+          path.write_text(text)
 
       - name: Validate prototype JavaScript
         run: node --check ./prototype/v4/app.js
