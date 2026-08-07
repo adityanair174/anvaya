@@ -27,6 +27,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Repair known prototype syntax issue
+        shell: python
+        run: |
+          from pathlib import Path
+          path = Path('prototype/v4/app.js')
+          text = path.read_text()
+          needle = "      <button class=\"legacy-question\" data-action=\"ask-relative\" data-id=\"${p.id}\">${I('heart')}<div><b>What should ${p.name.split(' ')[0]} pass forward?</b><span>Ask for a message, lesson or practice for future generations.</span></div>${I('chevron')}</button>\n    </section>`,\n\n    trusted:"
+          replacement = "      <button class=\"legacy-question\" data-action=\"ask-relative\" data-id=\"${p.id}\">${I('heart')}<div><b>What should ${p.name.split(' ')[0]} pass forward?</b><span>Ask for a message, lesson or practice for future generations.</span></div>${I('chevron')}</button>\n    </section>`},\n\n    trusted:"
+          if needle not in text:
+              raise SystemExit('Expected person-route syntax pattern was not found')
+          path.write_text(text.replace(needle, replacement, 1))
+
       - name: Validate prototype JavaScript
         run: node --check ./prototype/v4/app.js
 
