@@ -1,0 +1,16 @@
+{
+  "name": "anvaya",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Anvaya family continuity platform POC",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "node --watch services/api/src/server.mjs",
+    "start": "node services/api/src/server.mjs",
+    "test": "node --test services/api/test/*.test.mjs",
+    "check": "node --check services/api/src/database.mjs && node --check services/api/src/server.mjs && node --check services/api/src/processor.mjs && node --check apps/poc-web/app.js"
+  }
+}
