@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anvaya.app/schemas/knowledge-record.json",
+  "title": "Anvaya Knowledge Record",
+  "type": "object",
+  "required": [
+    "category",
+    "title",
+    "originalLanguage",
+    "speakerName",
+    "transcript",
+    "sourceSegments",
+    "needsReview"
+  ],
+  "properties": {
+    "category": {
+      "enum": ["recipe", "ritual", "tradition", "story", "remedy", "other"]
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "originalLanguage": { "type": "string", "minLength": 2 },
+    "speakerName": { "type": "string", "minLength": 1 },
+    "transcript": { "type": "string" },
+    "summary": { "type": "string" },
+    "region": { "type": ["string", "null"] },
+    "occasion": { "type": ["string", "null"] },
+    "ingredients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "quantity", "unit", "needsConfirmation"],
+        "properties": {
+          "name": { "type": "string" },
+          "quantity": { "type": ["number", "string", "null"] },
+          "unit": { "type": ["string", "null"] },
+          "preparation": { "type": ["string", "null"] },
+          "needsConfirmation": { "type": "boolean" },
+          "sourceStartMs": { "type": ["integer", "null"] },
+          "sourceEndMs": { "type": ["integer", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["order", "instruction", "needsConfirmation"],
+        "properties": {
+          "order": { "type": "integer", "minimum": 1 },
+          "instruction": { "type": "string" },
+          "needsConfirmation": { "type": "boolean" },
+          "sourceStartMs": { "type": ["integer", "null"] },
+          "sourceEndMs": { "type": ["integer", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "familyNotes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "sourceSegments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "startMs", "endMs", "confidence"],
+        "properties": {
+          "text": { "type": "string" },
+          "startMs": { "type": "integer", "minimum": 0 },
+          "endMs": { "type": "integer", "minimum": 0 },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "needsReview": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "reason"],
+        "properties": {
+          "field": { "type": "string" },
+          "reason": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "processor": {
+      "type": "object",
+      "properties": {
+        "transcriber": { "type": "string" },
+        "structurer": { "type": "string" },
+        "schemaVersion": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
+
