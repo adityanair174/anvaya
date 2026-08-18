@@ -78,11 +78,46 @@ test('voice capture completes the four-pillar POC flow', async (t) => {
   });
   assert.equal(started.response.status, 202);
 
-  const job = await waitForJob(context.baseUrl, started.payload.job.id);
-  assert.equal(job.status, 'completed', job.error);
-  assert.equal(job.progress, 100);
+  const transcriptionJob = await waitForJob(context.baseUrl, started.payload.job.id);
+  assert.equal(transcriptionJob.status, 'completed', transcriptionJob.error);
+  assert.equal(transcriptionJob.kind, 'transcribe');
+  assert.equal(transcriptionJob.stage, 'transcript_review');
+  assert.equal(transcriptionJob.progress, 100);
 
-  const knowledge = await request(context.baseUrl, `/api/knowledge/${job.knowledgeId}`);
+  const transcriptResult = await request(
+    context.baseUrl,
+    `/api/transcripts/${transcriptionJob.transcriptId}`,
+  );
+  assert.equal(transcriptResult.payload.transcript.status, 'pending_review');
+  assert.equal(transcriptResult.payload.transcript.text, transcript);
+  assert.ok(transcriptResult.payload.transcript.segments[0].endMs > 0);
+
+  const correctedText = transcript.replace('mixed vegetables', 'Kerala mixed vegetables');
+  const corrected = await request(
+    context.baseUrl,
+    `/api/transcripts/${transcriptionJob.transcriptId}`,
+    {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: correctedText }),
+    },
+  );
+  assert.match(corrected.payload.transcript.text, /Kerala mixed vegetables/);
+
+  const transcriptApproval = await request(
+    context.baseUrl,
+    `/api/transcripts/${transcriptionJob.transcriptId}/approve`,
+    { method: 'POST' },
+  );
+  assert.equal(transcriptApproval.response.status, 202);
+  assert.equal(transcriptApproval.payload.transcript.status, 'approved');
+
+  const structureJob = await waitForJob(context.baseUrl, transcriptApproval.payload.job.id);
+  assert.equal(structureJob.status, 'completed', structureJob.error);
+  assert.equal(structureJob.kind, 'structure');
+  assert.equal(structureJob.stage, 'knowledge_review');
+
+  const knowledge = await request(context.baseUrl, `/api/knowledge/${structureJob.knowledgeId}`);
   assert.equal(knowledge.payload.record.status, 'pending_review');
   assert.equal(knowledge.payload.record.structured.category, 'recipe');
   assert.equal(knowledge.payload.record.structured.title, "Amma's Avial");
@@ -90,7 +125,9 @@ test('voice capture completes the four-pillar POC flow', async (t) => {
   assert.ok(knowledge.payload.record.structured.needsReview.length >= 1);
   assert.ok(knowledge.payload.record.structured.steps[0].sourceEndMs > 0);
 
-  const approved = await request(context.baseUrl, `/api/knowledge/${job.knowledgeId}/approve`, {
+  assert.match(knowledge.payload.record.transcript, /Kerala mixed vegetables/);
+
+  const approved = await request(context.baseUrl, `/api/knowledge/${structureJob.knowledgeId}/approve`, {
     method: 'POST',
   });
   assert.equal(approved.payload.record.status, 'ready');
@@ -129,4 +166,3 @@ test('processing cannot start until source audio is stored', async (t) => {
   assert.equal(response.response.status, 409);
   assert.match(response.payload.error, /Upload audio/i);
 });
-

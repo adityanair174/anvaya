@@ -21,8 +21,13 @@ export function loadConfig(overrides = {}) {
     transcriber: overrides.transcriber ?? process.env.ANVAYA_TRANSCRIBER ?? 'demo',
     structurer: overrides.structurer ?? process.env.ANVAYA_STRUCTURER ?? 'rules',
     whisperModel: overrides.whisperModel ?? process.env.ANVAYA_WHISPER_MODEL ?? 'small',
+    whisperDevice: overrides.whisperDevice ?? process.env.ANVAYA_WHISPER_DEVICE ?? 'cpu',
+    whisperComputeType:
+      overrides.whisperComputeType ?? process.env.ANVAYA_WHISPER_COMPUTE_TYPE ?? 'int8',
+    whisperBeamSize:
+      Number(overrides.whisperBeamSize ?? process.env.ANVAYA_WHISPER_BEAM_SIZE ?? 5),
+    ffmpegPath: overrides.ffmpegPath ?? process.env.ANVAYA_FFMPEG_PATH ?? 'ffmpeg',
     ollamaUrl: overrides.ollamaUrl ?? process.env.ANVAYA_OLLAMA_URL ?? 'http://127.0.0.1:11434',
     ollamaModel: overrides.ollamaModel ?? process.env.ANVAYA_OLLAMA_MODEL ?? 'qwen3:4b',
   };
 }
-

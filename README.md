@@ -27,6 +27,30 @@ npm test
 
 See [`docs/POC_ARCHITECTURE.md`](./docs/POC_ARCHITECTURE.md) for component boundaries and the production migration path.
 
+## Enable real Whisper transcription
+
+The default mode remains deterministic so the framework starts without downloading a model. For real local transcription on macOS:
+
+```bash
+brew install ffmpeg
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r services/api/python/requirements-whisper.txt
+ANVAYA_TRANSCRIBER=whisper ANVAYA_WHISPER_MODEL=small npm start
+```
+
+The first transcription downloads the selected CTranslate2 Whisper model. The local defaults use CPU plus `int8` compute. A Linux GPU worker can instead use:
+
+```bash
+ANVAYA_TRANSCRIBER=whisper \
+ANVAYA_WHISPER_MODEL=large-v3 \
+ANVAYA_WHISPER_DEVICE=cuda \
+ANVAYA_WHISPER_COMPUTE_TYPE=float16 \
+npm start
+```
+
+The workflow deliberately pauses after transcription. A family member can correct regional ingredient names and quantities before approving the text for recipe structuring.
+
 ## Existing design prototype
 
 The earlier framework-free mobile prototype remains in [`/prototype`](./prototype/) for visual and product-flow reference. Its records live only in browser `localStorage`; its AI responses are simulated. It is intentionally kept separate from the runnable POC framework.

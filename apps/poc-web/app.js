@@ -14,6 +14,7 @@ const state = {
   timer: null,
   capture: null,
   job: null,
+  transcript: null,
   record: null,
   library: [],
   search: '',
@@ -49,10 +50,13 @@ function formatTime(seconds) {
 function processingLabel(stage) {
   return {
     queued: 'Waiting for the processor',
+    normalizing_audio: 'Preparing the phone recording',
     transcribing: 'Listening to the original voice',
+    saving_transcript: 'Preserving the timestamped transcript',
+    transcript_review: 'Transcript ready for family review',
     structuring: 'Organising the family recipe',
-    validating: 'Checking every extracted field',
-    needs_review: 'Ready for your review',
+    validating_structure: 'Checking every extracted field',
+    knowledge_review: 'Recipe ready for your review',
     failed: 'Processing could not finish',
   }[stage] ?? 'Preparing the family record';
 }
@@ -62,13 +66,13 @@ function masthead() {
   return `
     <header class="masthead">
       <div class="wordmark">Anvaya<small>Voice knowledge POC</small></div>
-      <div class="mode-chip">${mode ? `${escapeHtml(mode.transcriber)} transcription · ${escapeHtml(mode.structurer)} structure` : 'Connecting to processor…'}</div>
+      <div class="mode-chip">${mode ? `${escapeHtml(mode.transcriber)}${mode.transcriber === 'whisper' ? ` ${escapeHtml(mode.whisperModel)}` : ''} · ${escapeHtml(mode.structurer)} structure` : 'Connecting to processor…'}</div>
     </header>
   `;
 }
 
 function stepBar(active) {
-  const names = ['capture', 'processing', 'review', 'library'];
+  const names = ['capture', 'transcript', 'recipe', 'library'];
   const index = names.indexOf(active);
   return `<div class="steps" aria-label="POC progress">${names.map((name, i) => `<span class="step ${i < index ? 'done' : ''} ${i === index ? 'current' : ''}" title="${name}"></span>`).join('')}</div>`;
 }
@@ -132,14 +136,15 @@ function captureView() {
 
 function processingView() {
   const job = state.job ?? { stage: 'queued', progress: 0 };
+  const structuring = job.kind === 'structure';
   return `
     ${masthead()}
     <section class="hero">
-      <p class="eyebrow">Pillar 2 · Processing</p>
-      <h1>Turning a voice<br />into family knowledge.</h1>
-      <p>The audio stays preserved while transcription and structuring run as a separate job.</p>
+      <p class="eyebrow">Pillar 2 · ${structuring ? 'Structuring' : 'Transcribing'}</p>
+      <h1>${structuring ? 'Turning approved words<br />into family knowledge.' : 'Listening carefully,<br />before organising.'}</h1>
+      <p>${structuring ? 'Only the family-approved transcript is used for recipe extraction.' : 'The original audio stays preserved while Whisper prepares a timestamped transcript.'}</p>
     </section>
-    ${stepBar('processing')}
+    ${stepBar(structuring ? 'recipe' : 'transcript')}
     <section class="card processing-card">
       <div class="processing-orb"><span>${job.progress}%</span></div>
       <h2>${escapeHtml(processingLabel(job.stage))}</h2>
@@ -147,6 +152,34 @@ function processingView() {
       <div class="progress-track"><div class="progress-fill" style="width:${Number(job.progress) || 0}%"></div></div>
       <p class="eyebrow" style="margin-top:10px">${escapeHtml(job.stage)}</p>
       ${job.status === 'failed' ? `<div class="review-warning">${escapeHtml(job.error)}</div><button id="startOverButton" class="button secondary">Start over</button>` : ''}
+    </section>
+  `;
+}
+
+function transcriptView() {
+  const transcript = state.transcript;
+  const confidence = transcript.languageProbability == null
+    ? 'Not reported'
+    : `${Math.round(transcript.languageProbability * 100)}% language confidence`;
+  return `
+    ${masthead()}
+    <section class="hero">
+      <p class="eyebrow">Human checkpoint · Transcript</p>
+      <h1>Check what<br />Anvaya heard.</h1>
+      <p>Correct names, regional ingredients or quantities before the recipe is organised. Your edit becomes the approved source text.</p>
+    </section>
+    ${stepBar('transcript')}
+    <section class="card transcript-card">
+      <div class="transcript-meta">
+        <span>${escapeHtml(transcript.provider)} · ${escapeHtml(transcript.model)}</span>
+        <span>${escapeHtml(transcript.detectedLanguage)} · ${escapeHtml(confidence)}</span>
+      </div>
+      <audio class="source-player" controls src="/api/media/${encodeURIComponent(transcript.captureId)}"></audio>
+      <label class="transcript-label" for="transcriptText">Transcript</label>
+      <textarea id="transcriptText" class="transcript-editor" spellcheck="true">${escapeHtml(transcript.text)}</textarea>
+      <p class="supporting">Tip: preserve the speaker’s natural phrasing. Correct recognition mistakes; do not rewrite their story.</p>
+      <button id="approveTranscriptButton" class="button dark">Approve transcript and organise recipe</button>
+      <button id="startOverButton" class="button secondary">Keep pending and capture another</button>
     </section>
   `;
 }
@@ -187,7 +220,7 @@ function reviewView() {
       <h1>AI proposes.<br />Family confirms.</h1>
       <p>No missing quantity is silently invented. The reviewed record is stored alongside the original voice.</p>
     </section>
-    ${stepBar('review')}
+    ${stepBar('recipe')}
     <section class="card review-hero">
       <p class="eyebrow">${escapeHtml(record.category)} · From ${escapeHtml(record.speakerName)}</p>
       <h2>${escapeHtml(record.title)}</h2>
@@ -229,6 +262,7 @@ function libraryView() {
 function render() {
   if (state.tab === 'library') app.innerHTML = libraryView() + dock();
   else if (state.phase === 'processing' || state.phase === 'uploading') app.innerHTML = processingView() + dock();
+  else if (state.phase === 'transcript-review' && state.transcript) app.innerHTML = transcriptView() + dock();
   else if (state.phase === 'review' && state.record) app.innerHTML = reviewView() + dock();
   else app.innerHTML = captureView() + dock();
   bindEvents();
@@ -244,6 +278,7 @@ function bindEvents() {
   document.querySelector('#processButton')?.addEventListener('click', processRecording);
   document.querySelector('#discardButton')?.addEventListener('click', resetCapture);
   document.querySelector('#approveButton')?.addEventListener('click', approveRecord);
+  document.querySelector('#approveTranscriptButton')?.addEventListener('click', approveTranscript);
   document.querySelectorAll('#startOverButton').forEach((button) => button.addEventListener('click', resetCapture));
   const search = document.querySelector('#searchInput');
   search?.addEventListener('input', () => {
@@ -318,7 +353,7 @@ async function processRecording() {
     return;
   }
   state.phase = 'uploading';
-  state.job = { stage: 'queued', progress: 5 };
+  state.job = { kind: 'transcribe', stage: 'queued', progress: 5 };
   render();
   try {
     const created = await api('/api/captures', {
@@ -356,10 +391,40 @@ async function pollJob() {
     render();
   }
   if (state.job?.status === 'completed') {
-    const payload = await api(`/api/knowledge/${state.job.knowledgeId}`);
-    state.record = payload.record;
-    state.phase = 'review';
+    if (state.job.kind === 'structure') {
+      const payload = await api(`/api/knowledge/${state.job.knowledgeId}`);
+      state.record = payload.record;
+      state.phase = 'review';
+    } else {
+      const payload = await api(`/api/transcripts/${state.job.transcriptId}`);
+      state.transcript = payload.transcript;
+      state.phase = 'transcript-review';
+    }
     render();
+  }
+}
+
+async function approveTranscript() {
+  const text = document.querySelector('#transcriptText')?.value.trim();
+  if (!text) {
+    toast('The transcript cannot be empty.');
+    return;
+  }
+  try {
+    const updated = await api(`/api/transcripts/${state.transcript.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    state.transcript = updated.transcript;
+    const started = await api(`/api/transcripts/${state.transcript.id}/approve`, { method: 'POST' });
+    state.transcript = started.transcript;
+    state.job = started.job;
+    state.phase = 'processing';
+    render();
+    await pollJob();
+  } catch (error) {
+    toast(error.message);
   }
 }
 
@@ -398,6 +463,7 @@ function resetCapture() {
     timer: null,
     capture: null,
     job: null,
+    transcript: null,
     record: null,
   });
   render();
@@ -415,4 +481,3 @@ async function boot() {
 }
 
 boot();
-

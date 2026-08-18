@@ -33,6 +33,13 @@ export class LocalObjectStore {
     return target;
   }
 
+  normalizedAudioPath(captureId) {
+    const key = `${captureId}/processed/normalized.wav`;
+    const target = this.absolutePath(key);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    return target;
+  }
+
   read(key) {
     return fs.readFileSync(this.absolutePath(key));
   }
@@ -41,4 +48,3 @@ export class LocalObjectStore {
     return fs.existsSync(this.absolutePath(key));
   }
 }
-

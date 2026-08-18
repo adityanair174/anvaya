@@ -106,6 +106,8 @@ export function createApplication(overrides = {}) {
         processing: {
           transcriber: config.transcriber,
           structurer: config.structurer,
+          whisperModel: config.whisperModel,
+          whisperDevice: config.whisperDevice,
         },
       });
       return;
@@ -162,6 +164,7 @@ export function createApplication(overrides = {}) {
       const job = database.createJob({
         id: randomUUID(),
         captureId: capture.id,
+        kind: 'transcribe',
         input: {
           transcriptHint:
             typeof body.transcriptHint === 'string' && body.transcriptHint.trim()
@@ -171,6 +174,47 @@ export function createApplication(overrides = {}) {
       });
       processor.enqueue(job.id);
       sendJson(response, 202, { job });
+      return;
+    }
+
+    match = url.pathname.match(/^\/api\/transcripts\/([^/]+)$/);
+    if (request.method === 'GET' && match) {
+      const transcript = database.getTranscript(match[1]);
+      if (!transcript || transcript.familyId !== 'demo-family') {
+        throw new HttpError(404, 'Transcript not found');
+      }
+      sendJson(response, 200, { transcript });
+      return;
+    }
+
+    if (request.method === 'PUT' && match) {
+      const transcript = database.getTranscript(match[1]);
+      if (!transcript || transcript.familyId !== 'demo-family') {
+        throw new HttpError(404, 'Transcript not found');
+      }
+      const body = await readJson(request);
+      const text = requireText(body.text, 'text', 50_000);
+      const updated = database.updateTranscriptText(transcript.id, text);
+      sendJson(response, 200, { transcript: updated });
+      return;
+    }
+
+    match = url.pathname.match(/^\/api\/transcripts\/([^/]+)\/approve$/);
+    if (request.method === 'POST' && match) {
+      const transcript = database.getTranscript(match[1]);
+      if (!transcript || transcript.familyId !== 'demo-family') {
+        throw new HttpError(404, 'Transcript not found');
+      }
+      if (transcript.approved) throw new HttpError(409, 'Transcript was already approved');
+      const approved = database.approveTranscript(transcript.id);
+      const job = database.createJob({
+        id: randomUUID(),
+        captureId: approved.captureId,
+        kind: 'structure',
+        input: { transcriptId: approved.id },
+      });
+      processor.enqueue(job.id);
+      sendJson(response, 202, { transcript: approved, job });
       return;
     }
 
@@ -297,4 +341,3 @@ if (isEntrypoint) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
-

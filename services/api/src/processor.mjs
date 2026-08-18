@@ -17,11 +17,24 @@ function demoSegments(transcript) {
   }));
 }
 
-function runPythonWhisper({ audioPath, language, model }) {
+function runPythonWhisper({ audioPath, language, capture, config }) {
   return new Promise((resolve, reject) => {
     const script = path.resolve(here, '../python/whisper_worker.py');
-    const args = [script, '--audio', audioPath, '--model', model];
+    const args = [
+      script,
+      '--audio', audioPath,
+      '--model', config.whisperModel,
+      '--device', config.whisperDevice,
+      '--compute-type', config.whisperComputeType,
+      '--beam-size', String(config.whisperBeamSize),
+    ];
     if (language && language !== 'auto') args.push('--language', language);
+    if (capture?.titleHint || capture?.speakerName) {
+      args.push(
+        '--initial-prompt',
+        [capture.titleHint, capture.speakerName].filter(Boolean).join('. '),
+      );
+    }
     const child = spawn(process.env.ANVAYA_PYTHON ?? 'python3', args, {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -42,6 +55,44 @@ function runPythonWhisper({ audioPath, language, model }) {
       }
     });
   });
+}
+
+function runCommand(command, args, errorPrefix) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => {
+      if (error.code === 'ENOENT') {
+        reject(new Error(`${errorPrefix}: ${command} was not found`));
+      } else {
+        reject(error);
+      }
+    });
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${errorPrefix}: ${stderr.trim() || `exit code ${code}`}`));
+    });
+  });
+}
+
+async function prepareAudio({ sourcePath, outputPath, config }) {
+  await runCommand(
+    config.ffmpegPath,
+    [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-y',
+      '-i', sourcePath,
+      '-vn',
+      '-ac', '1',
+      '-ar', '16000',
+      '-c:a', 'pcm_s16le',
+      outputPath,
+    ],
+    'Audio preparation failed',
+  );
+  return outputPath;
 }
 
 function findSegmentRange(segments, words) {
@@ -177,6 +228,117 @@ function validateStructured(record) {
 export function createProcessor({ database, objectStore, config }) {
   const running = new Set();
 
+  async function transcribe(job, capture) {
+    database.updateCaptureStatus(capture.id, 'processing');
+    const sourcePath = objectStore.absolutePath(capture.audioKey);
+    let transcription;
+
+    if (job.input.transcriptHint) {
+      const text = String(job.input.transcriptHint);
+      database.updateJob(job.id, { status: 'processing', stage: 'transcribing', progress: 35, error: null });
+      transcription = {
+        transcript: text,
+        detectedLanguage: capture.language === 'auto' ? 'en' : capture.language,
+        languageProbability: 1,
+        segments: demoSegments(text),
+        provider: 'provided',
+        model: 'test-fixture',
+      };
+    } else if (config.transcriber === 'whisper') {
+      database.updateJob(job.id, { status: 'processing', stage: 'normalizing_audio', progress: 12, error: null });
+      const normalizedPath = objectStore.normalizedAudioPath(capture.id);
+      await prepareAudio({ sourcePath, outputPath: normalizedPath, config });
+      database.updateJob(job.id, { stage: 'transcribing', progress: 38 });
+      transcription = await runPythonWhisper({
+        audioPath: normalizedPath,
+        language: capture.language,
+        capture,
+        config,
+      });
+      transcription.provider = 'faster-whisper';
+      transcription.model = config.whisperModel;
+    } else {
+      database.updateJob(job.id, { status: 'processing', stage: 'transcribing', progress: 35, error: null });
+      transcription = {
+        transcript: DEMO_TRANSCRIPT,
+        detectedLanguage: 'en',
+        languageProbability: 1,
+        segments: demoSegments(DEMO_TRANSCRIPT),
+        provider: 'demo',
+        model: 'deterministic-avial',
+      };
+    }
+
+    if (!transcription.transcript?.trim()) {
+      throw new Error('No speech was detected in this recording');
+    }
+
+    database.updateJob(job.id, { stage: 'saving_transcript', progress: 82 });
+    const transcript = database.createTranscript({
+      id: randomUUID(),
+      familyId: capture.familyId,
+      captureId: capture.id,
+      text: transcription.transcript.trim(),
+      detectedLanguage: transcription.detectedLanguage || capture.language || 'unknown',
+      languageProbability: transcription.languageProbability ?? null,
+      segments: transcription.segments ?? [],
+      provider: transcription.provider,
+      model: transcription.model,
+    });
+    database.updateCaptureStatus(capture.id, 'transcript_review');
+    database.updateJob(job.id, {
+      status: 'completed',
+      stage: 'transcript_review',
+      progress: 100,
+      transcriptId: transcript.id,
+    });
+  }
+
+  async function structure(job, capture) {
+    const transcript = database.getTranscript(job.input.transcriptId);
+    if (!transcript) throw new Error('Approved transcript is not available');
+    if (!transcript.approved) throw new Error('Transcript must be approved before structuring');
+
+    database.updateCaptureStatus(capture.id, 'structuring');
+    database.updateJob(job.id, { status: 'processing', stage: 'structuring', progress: 35, error: null });
+    const captureContext = {
+      ...capture,
+      language: capture.language === 'auto' ? transcript.detectedLanguage : capture.language,
+    };
+    const input = {
+      transcript: transcript.text,
+      segments: transcript.segments,
+      capture: captureContext,
+      config,
+    };
+    const structured = config.structurer === 'ollama'
+      ? await structureWithOllama(input)
+      : ruleBasedRecipe(input);
+
+    database.updateJob(job.id, { stage: 'validating_structure', progress: 78 });
+    validateStructured(structured);
+
+    const record = database.createKnowledge({
+      id: randomUUID(),
+      familyId: capture.familyId,
+      captureId: capture.id,
+      category: capture.category,
+      title: structured.title,
+      speakerName: capture.speakerName,
+      language: captureContext.language,
+      transcript: transcript.text,
+      structured,
+    });
+    database.updateCaptureStatus(capture.id, 'knowledge_review');
+    database.updateJob(job.id, {
+      status: 'completed',
+      stage: 'knowledge_review',
+      progress: 100,
+      transcriptId: transcript.id,
+      knowledgeId: record.id,
+    });
+  }
+
   async function run(jobId) {
     if (running.has(jobId)) return;
     running.add(jobId);
@@ -184,57 +346,8 @@ export function createProcessor({ database, objectStore, config }) {
     const capture = job && database.getCapture(job.captureId);
     try {
       if (!job || !capture?.audioKey) throw new Error('Capture audio is not available');
-      database.updateCaptureStatus(capture.id, 'processing');
-      database.updateJob(jobId, { status: 'processing', stage: 'transcribing', progress: 20, error: null });
-
-      const audioPath = objectStore.absolutePath(capture.audioKey);
-      let transcription;
-      if (job.input.transcriptHint) {
-        transcription = {
-          transcript: String(job.input.transcriptHint),
-          detectedLanguage: capture.language,
-          segments: demoSegments(String(job.input.transcriptHint)),
-        };
-      } else if (config.transcriber === 'whisper') {
-        transcription = await runPythonWhisper({
-          audioPath,
-          language: capture.language,
-          model: config.whisperModel,
-        });
-      } else {
-        transcription = {
-          transcript: DEMO_TRANSCRIPT,
-          detectedLanguage: 'en',
-          segments: demoSegments(DEMO_TRANSCRIPT),
-        };
-      }
-
-      database.updateJob(jobId, { stage: 'structuring', progress: 58 });
-      const structured = config.structurer === 'ollama'
-        ? await structureWithOllama({ ...transcription, capture, config })
-        : ruleBasedRecipe({ ...transcription, capture, config });
-
-      database.updateJob(jobId, { stage: 'validating', progress: 82 });
-      validateStructured(structured);
-
-      const record = database.createKnowledge({
-        id: randomUUID(),
-        familyId: capture.familyId,
-        captureId: capture.id,
-        category: capture.category,
-        title: structured.title,
-        speakerName: capture.speakerName,
-        language: capture.language,
-        transcript: transcription.transcript,
-        structured,
-      });
-      database.updateCaptureStatus(capture.id, 'needs_review');
-      database.updateJob(jobId, {
-        status: 'completed',
-        stage: 'needs_review',
-        progress: 100,
-        knowledgeId: record.id,
-      });
+      if (job.kind === 'structure') await structure(job, capture);
+      else await transcribe(job, capture);
     } catch (error) {
       if (capture) database.updateCaptureStatus(capture.id, 'failed');
       database.updateJob(jobId, {
@@ -253,4 +366,3 @@ export function createProcessor({ database, objectStore, config }) {
 
   return { enqueue, run };
 }
-
